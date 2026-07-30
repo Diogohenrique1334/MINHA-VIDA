@@ -1,17 +1,42 @@
-streamlit
-streamlit-echarts
-pandas
-numpy
-plotly
-scikit-learn
-Pillow
-python-dotenv
-SQLAlchemy
-psycopg2-binary
-alembic
-requests
-fastapi
-uvicorn
-pytz
-# Biblioteca pessoal (fonte única de graficos/transformadores)
+# ---------------------------------------------------------------------------
+# Dependências do deploy (Streamlit Cloud = frontend, Render = backend).
+#
+# Versões fixadas com "==" de propósito: sem pin o pip instala sempre o
+# "latest", e o build quebra sozinho quando qualquer lib lança versão nova —
+# sem nenhum commit neste repo. Hoje, sem pin, o pip traria pandas 3.x e
+# numpy 2.5 (release com breaking changes / exige Python 3.12+).
+#
+# As libs compartilhadas com o backend usam EXATAMENTE as mesmas versões do
+# requirements-backend.txt. Ao mexer aqui, mexer lá também — duas listas com
+# pins diferentes para a mesma lib = ambiente do Docker != ambiente do Render.
+#
+# Todo o conjunto tem wheel pronta em Python 3.10, 3.11, 3.12 e 3.13.
+# (Se a plataforma passar a rodar 3.14, subir numpy para >=2.3.5.)
+# ---------------------------------------------------------------------------
+
+# --- Frontend (Streamlit) ---
+streamlit==1.53.1
+streamlit-echarts==0.4.0   # exigido por baltazar.graficos.graficos_streamlit
+pandas==2.3.3              # não subir para 3.x sem testar: breaking changes
+numpy==2.2.6
+Pillow==11.3.0
+
+# --- Backend / banco (espelha requirements-backend.txt) ---
+fastapi==0.128.8
+uvicorn==0.39.0
+SQLAlchemy==2.0.41
+psycopg2-binary==2.9.12
+alembic==1.16.5
+requests==2.32.4
+pytz==2025.2
+python-dotenv==1.1.0
+
+# --- Biblioteca pessoal (fonte única de gráficos/transformadores) ---
+# Sem SHA isto aponta para o HEAD do baltazar: um commit lá derruba este
+# deploy sem nenhuma mudança aqui. Para travar numa versão conhecida:
+#   baltazar @ git+https://github.com/Diogohenrique1334/baltazar.git@3866ea5
 baltazar @ git+https://github.com/Diogohenrique1334/baltazar.git
+
+# Removidos: plotly e scikit-learn não são importados em nenhum .py do
+# projeto (só nos notebooks, que não vão para o deploy). scikit-learn 1.9
+# ainda exige Python >=3.11 e é a dependência mais lenta do build.
