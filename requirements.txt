@@ -15,10 +15,17 @@
 # ---------------------------------------------------------------------------
 
 # --- Frontend (Streamlit) ---
-streamlit==1.53.1
+# streamlit e numpy são as ÚNICAS libs daqui que não rodam em Python 3.9
+# (streamlit >=1.51 e numpy >=2.1 exigem 3.10+). Os markers abaixo deixam o
+# pip escolher o par certo, então o install não aborta seja qual for a versão
+# do Python do app. Se o Streamlit Cloud estiver em 3.12, dá para colapsar
+# isto nas duas linhas de cima e apagar as de 3.9.
+streamlit==1.53.1 ; python_version >= "3.10"
+numpy==2.2.6      ; python_version >= "3.10"
+streamlit==1.50.0 ; python_version < "3.10"   # última com suporte a 3.9
+numpy==2.0.2      ; python_version < "3.10"   # última com suporte a 3.9
 streamlit-echarts==0.4.0   # exigido por baltazar.graficos.graficos_streamlit
 pandas==2.3.3              # não subir para 3.x sem testar: breaking changes
-numpy==2.2.6
 Pillow==11.3.0
 
 # --- Backend / banco (espelha requirements-backend.txt) ---
