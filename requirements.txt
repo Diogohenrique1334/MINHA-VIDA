@@ -10,22 +10,22 @@
 # requirements-backend.txt. Ao mexer aqui, mexer lá também — duas listas com
 # pins diferentes para a mesma lib = ambiente do Docker != ambiente do Render.
 #
-# Todo o conjunto tem wheel pronta em Python 3.10, 3.11, 3.12 e 3.13.
-# (Se a plataforma passar a rodar 3.14, subir numpy para >=2.3.5.)
+# Ambiente do Streamlit Cloud hoje: Python 3.14.6, instalado com uv.
+# Todo o conjunto abaixo tem wheel pronta para cp314 (verificado no PyPI) —
+# nenhuma lib compila do código-fonte no deploy.
 # ---------------------------------------------------------------------------
 
 # --- Frontend (Streamlit) ---
-# streamlit e numpy são as ÚNICAS libs daqui que não rodam em Python 3.9
-# (streamlit >=1.51 e numpy >=2.1 exigem 3.10+). Os markers abaixo deixam o
-# pip escolher o par certo, então o install não aborta seja qual for a versão
-# do Python do app. Se o Streamlit Cloud estiver em 3.12, dá para colapsar
-# isto nas duas linhas de cima e apagar as de 3.9.
-streamlit==1.53.1 ; python_version >= "3.10"
-numpy==2.2.6      ; python_version >= "3.10"
-streamlit==1.50.0 ; python_version < "3.10"   # última com suporte a 3.9
-numpy==2.0.2      ; python_version < "3.10"   # última com suporte a 3.9
+# REGRA AO MEXER AQUI: o Streamlit Cloud roda Python 3.14. Toda versão fixada
+# precisa ter wheel para cp314 no PyPI. Se não tiver, o uv tenta compilar do
+# código-fonte, falha, e ABORTA O INSTALL INTEIRO — o app sobe no ambiente base
+# (só streamlit + deps dele) e quebra no primeiro import de lib externa, com um
+# ModuleNotFoundError que aponta para a lib errada. Foi o que aconteceu com
+# numpy==2.2.6, cujas wheels param no cp313.
+streamlit==1.53.1
 streamlit-echarts==0.4.0   # exigido por baltazar.graficos.graficos_streamlit
 pandas==2.3.3              # não subir para 3.x sem testar: breaking changes
+numpy==2.4.1               # menor série com wheel cp314 é a 2.3; 2.2 não tem
 Pillow==11.3.0
 
 # --- Backend / banco (espelha requirements-backend.txt) ---
