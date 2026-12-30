@@ -1,8 +1,11 @@
+import hmac
 import uvicorn
 import requests
 import json
 import datetime
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Header
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Optional, Dict
 from sqlalchemy import func
 import traceback
 from dotenv import load_dotenv
@@ -282,6 +285,117 @@ def get_registro_por_data(session, data, sender_phone):
 
 @app.get("/")
 def root(): return {"status": "API online"}
+
+# ---------------------------------------------------------------------------
+# API privada para o Muse preencher o diário em nome do Diogo.
+# Autenticação: header X-API-Key == env MUSE_API_KEY (nunca versionar o valor).
+# O usuário-alvo vem da env DIARIO_USER_PHONE (mesmo formato gravado pelo
+# webhook do WhatsApp, ex.: 55119...), para a chave não precisar carregar
+# o número e nenhum chamador poder gravar no diário de outra pessoa.
+# ---------------------------------------------------------------------------
+
+def _autenticar_muse(x_api_key: Optional[str]):
+    esperada = os.getenv("MUSE_API_KEY")
+    if not esperada:
+        raise HTTPException(status_code=503, detail="MUSE_API_KEY não configurada no servidor")
+    # Comparação em tempo constante; em bytes porque compare_digest recusa str não-ASCII.
+    if not x_api_key or not hmac.compare_digest(x_api_key.encode(), esperada.encode()):
+        raise HTTPException(status_code=401, detail="Chave inválida")
+    telefone = os.getenv("DIARIO_USER_PHONE")
+    if not telefone:
+        raise HTTPException(status_code=503, detail="DIARIO_USER_PHONE não configurada no servidor")
+    return telefone
+
+class RegistroDiario(BaseModel):
+    # Campo com nome errado vira 422 em vez de ser ignorado em silêncio.
+    model_config = ConfigDict(extra="forbid")
+
+    data: Optional[str] = None  # AAAA-MM-DD; omitido = hoje (America/Sao_Paulo)
+    nota_humor_inicio: Optional[float] = Field(default=None, ge=0, le=10)
+    nota_humor_fim: Optional[float] = Field(default=None, ge=0, le=10)
+    hora_acordei: Optional[str] = None  # "HH:MM" no dia do registro
+    hora_dormir: Optional[str] = None   # "HH:MM" na noite anterior ao registro
+    habitos: Optional[Dict[str, bool]] = None  # nome do hábito -> feito/não feito
+
+def _parse_hora(texto, campo):
+    try:
+        return datetime.datetime.strptime(texto, '%H:%M').time()
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail=f"{campo} inválida, use HH:MM")
+
+def _resolver_data_api(texto):
+    """Resolve a data recebida pela API (omitida = hoje); 422 se inválida ou futura."""
+    try:
+        data_ref = resolver_data(texto) if texto else data_hoje_brasil()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="data inválida, use AAAA-MM-DD")
+    if data_ref > data_hoje_brasil():
+        raise HTTPException(status_code=422, detail="data futura")
+    return data_ref
+
+def _resumo_dia(session, telefone, data_ref):
+    registro = buscar_registro(session, data_ref, telefone)
+    habitos = {}
+    for h in habitos_repo.listar_habitos_ativos(session, telefone):
+        reg = habitos_repo.buscar_registro_habito(session, h.id, data_ref)
+        habitos[h.nome] = None if reg is None else bool(reg.valor)
+    def _hora(valor):
+        return valor.astimezone(FUSO_BRASIL).strftime('%H:%M') if valor else None
+    return {
+        "data": data_ref.isoformat(),
+        "nota_humor_inicio": registro.nota_humor if registro else None,
+        "nota_humor_fim": registro.Nota_humor_fim_dia if registro else None,
+        "hora_acordei": _hora(registro.data_hora_acordei) if registro else None,
+        "hora_dormir": _hora(registro.data_hora_dormi) if registro else None,
+        "habitos": habitos,
+    }
+
+@app.get("/api/dia")
+def api_ler_dia(data: Optional[str] = None, x_api_key: Optional[str] = Header(default=None)):
+    telefone = _autenticar_muse(x_api_key)
+    data_ref = _resolver_data_api(data)
+    with pegar_sessao() as session:
+        habitos_repo.garantir_habitos_padrao(session, telefone)
+        return _resumo_dia(session, telefone, data_ref)
+
+@app.post("/api/registro")
+def api_gravar_registro(payload: RegistroDiario, x_api_key: Optional[str] = Header(default=None)):
+    telefone = _autenticar_muse(x_api_key)
+    data_ref = _resolver_data_api(payload.data)
+    # Valida tudo antes de abrir a sessão: requisição inválida não pode deixar
+    # uma linha vazia do dia no banco.
+    acordei = _parse_hora(payload.hora_acordei, "hora_acordei") if payload.hora_acordei is not None else None
+    dormir = _parse_hora(payload.hora_dormir, "hora_dormir") if payload.hora_dormir is not None else None
+    if not payload.habitos and all(v is None for v in (
+            payload.nota_humor_inicio, payload.nota_humor_fim, acordei, dormir)):
+        raise HTTPException(status_code=422, detail="informe ao menos um campo para gravar")
+    with pegar_sessao() as session:
+        habitos_repo.garantir_habitos_padrao(session, telefone)
+        registro = get_registro_por_data(session, data_ref, telefone)
+        if payload.nota_humor_inicio is not None:
+            registro.nota_humor = payload.nota_humor_inicio
+        if payload.nota_humor_fim is not None:
+            registro.Nota_humor_fim_dia = payload.nota_humor_fim
+        if acordei is not None:
+            registro.data_hora_acordei = FUSO_BRASIL.localize(
+                datetime.datetime.combine(data_ref, acordei))
+        if dormir is not None:
+            registro.data_hora_dormi = FUSO_BRASIL.localize(
+                datetime.datetime.combine(data_ref - datetime.timedelta(days=1), dormir))
+        session.commit()
+        desconhecidos = []
+        if payload.habitos:
+            por_nome = {h.nome.lower(): h for h in habitos_repo.listar_habitos(session, telefone)}
+            for nome, valor in payload.habitos.items():
+                habito = por_nome.get(nome.strip().lower())
+                if habito is None:
+                    desconhecidos.append(nome)
+                else:
+                    habitos_repo.registrar_valor(session, habito.id, data_ref, bool(valor))
+        resumo = _resumo_dia(session, telefone, data_ref)
+        if desconhecidos:
+            resumo["habitos_desconhecidos"] = desconhecidos
+        return resumo
 
 @app.get("/webhook")
 def verify_webhook(request: Request):

@@ -77,7 +77,18 @@ API_VERSION=v18.0
 PHONE_NUMBER_ID=...
 ACCESS_TOKEN=...
 VERIFY_TOKEN=...
+MUSE_API_KEY=...        # chave da API privada (só no Render)
+DIARIO_USER_PHONE=...   # telefone do diário, só dígitos com DDI 55
 ```
+
+### API privada (assistente pessoal)
+
+Exige o header `X-API-Key`. Sem as duas variáveis acima, responde 503.
+
+- `GET /api/dia?data=AAAA-MM-DD`: lê métricas e hábitos do dia (sem `data` = hoje).
+- `POST /api/registro`: grava ou atualiza só os campos enviados (`data`,
+  `nota_humor_inicio`, `nota_humor_fim`, `hora_acordei`, `hora_dormir`, `habitos`).
+  `hora_dormir` é da noite anterior ao dia do registro.
 
 ---
 
